@@ -1859,15 +1859,7 @@ class _HomeScreenState extends State<HomeScreen> {
       final hour = value.hour % 12 == 0 ? 12 : value.hour % 12;
       return '${hour.toString().padLeft(2, '0')}:${value.minute.toString().padLeft(2, '0')} ${value.hour >= 12 ? 'PM' : 'AM'}';
     }
-    final endMs = _num(m['endAt']);
-    if (endMs > ms) {
-      final end = DateTime.fromMillisecondsSinceEpoch(endMs);
-      final endLabel = DateTime(end.year, end.month, end.day) == date
-          ? 'End ${clock(end)}'
-          : 'End ${end.day} ${months[end.month - 1]} • ${clock(end)}';
-      return '$day, ${d.day} ${months[d.month - 1]} • Start ${clock(d)} • $endLabel';
-    }
-    return '$day, ${d.day} ${months[d.month - 1]} • ${clock(d)}';
+    return '$day, ${d.day} ${months[d.month - 1]} • Start ${clock(d)}';
   }
 
   bool _matchClosed(Map m) { final c = _num(m['closeAt']); return m['status'] == 'CLOSED' || (c > 0 && _clock.millisecondsSinceEpoch >= c); }
@@ -1886,49 +1878,42 @@ class _HomeScreenState extends State<HomeScreen> {
   String _timeLabel(dynamic raw) { final ms = _num(raw); if (ms <= 0) return 'Not set'; final d = DateTime.fromMillisecondsSinceEpoch(ms); return '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}'; }
 
   void _editMatchTiming(Map m) {
-    // This control edits the actual match end time. Registration closeAt is
-    // intentionally kept separate so extending a match never reopens/changes registration.
-    final now = DateTime.now();
-    final startMs = _num(m['startAt']) > 0
+    final currentStartMs = _num(m['startAt']) > 0
         ? _num(m['startAt'])
-        : now.add(const Duration(hours: 1)).millisecondsSinceEpoch;
-    final savedEndMs = _num(m['endAt']);
-    final defaultEndMs = savedEndMs > startMs
-        ? savedEndMs
-        : startMs + const Duration(hours: 2).inMilliseconds;
-    final endC = TextEditingController(
-      text: _dateTimeInput(DateTime.fromMillisecondsSinceEpoch(defaultEndMs)),
+        : DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch;
+    final startC = TextEditingController(
+      text: _dateTimeInput(DateTime.fromMillisecondsSinceEpoch(currentStartMs)),
     );
     showDialog(context: context, builder: (ctx) => AlertDialog(
-      title: const Text('Edit Match End Time'),
+      title: const Text('Edit Match Start Time'),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text('Match Start: ${_dateTimeInput(DateTime.fromMillisecondsSinceEpoch(startMs))}',
-          style: const TextStyle(color: Colors.grey, fontSize: 12)),
-        const SizedBox(height: 12),
         TextField(
-          controller: endC,
+          controller: startC,
           readOnly: true,
-          onTap: () => _pickDateTime(endC),
+          onTap: () => _pickDateTime(startC),
           decoration: const InputDecoration(
-            labelText: 'New Match End Date & Time',
+            labelText: 'New Match Start Date & Time',
             suffixIcon: Icon(Icons.event_available),
           ),
         ),
         const SizedBox(height: 8),
         const Text(
-          'Yahan sirf match ka end time badlega. Registration close time aur room settings same rahengi.',
+          'Start time badalne par registration close time bhi usi ke saath aage/peeche hoga. Room ID release match se 15 minute pehle rahega.',
           style: TextStyle(fontSize: 11, color: Colors.amber),
         ),
       ]),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
         ElevatedButton(onPressed: () async {
-          final end = DateTime.tryParse(endC.text.trim().replaceFirst(' ', 'T'));
-          if (end == null) return _msg('Valid end date/time select karein.');
-          if (!end.isAfter(DateTime.fromMillisecondsSinceEpoch(startMs))) {
-            return _msg('Match end time, match start time ke baad hona chahiye.');
-          }
-          final data = {'endAt': end.millisecondsSinceEpoch};
+          final start = DateTime.tryParse(startC.text.trim().replaceFirst(' ', 'T'));
+          if (start == null) return _msg('Valid match start date/time select karein.');
+          final startMs = start.millisecondsSinceEpoch;
+          final data = {
+            'startAt': startMs,
+            'closeAt': startMs,
+            'roomReleaseAt': startMs - const Duration(minutes: 15).inMilliseconds,
+            'time': _smartMatchTime({'startAt': startMs}),
+          };
           final res = await http.patch(
             Uri.parse('$kDbUrl/matches/${m['id']}.json?auth=${widget.token}'),
             body: jsonEncode(data),
@@ -1937,11 +1922,11 @@ class _HomeScreenState extends State<HomeScreen> {
             m.addAll(data);
             if (mounted) setState(() => _sortMatches());
             Navigator.pop(ctx);
-            _msg('Match end time successfully update ho gaya.');
+            _msg('Match start time aur registration close time update ho gaye.');
           } else {
-            _msg('End time save nahi hua (HTTP ${res.statusCode}). Firebase rules check karein.');
+            _msg('Start time save nahi hua (HTTP ${res.statusCode}). Firebase rules check karein.');
           }
-        }, child: const Text('Save End Time')),
+        }, child: const Text('Save Start Time')),
       ],
     ));
   }
@@ -3722,7 +3707,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       if (_can('matches_manage')) OutlinedButton.icon(
                         onPressed: () => _editMatchTiming(m),
                         icon: const Icon(Icons.edit_calendar, size: 14),
-                        label: const Text('Edit End Time', style: TextStyle(fontSize: 11)),
+                        label: const Text('Edit Start Time', style: TextStyle(fontSize: 11)),
                       ),
                       if (_can('matches_manage')) OutlinedButton.icon(
                         onPressed: () => _toggleMatchHold(m),
