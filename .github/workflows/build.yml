@@ -2,7 +2,7 @@ name: Build SK ESPORTS APK
 
 on:
   push:
-    branches: [ mega-update-v1 ]
+    branches: [ mega-update-v1, main ]
   workflow_dispatch:
 
 jobs:
