@@ -2,23 +2,162 @@ name: Build SK ESPORTS APK
 
 on:
   push:
-    branches: [ main ]
+    branches: [ mega-update-v1 ]
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
+
       - run: flutter create . --platforms=android
-      - run: python3 -c 'p="android/app/src/main/AndroidManifest.xml"; s=open(p).read(); open(p,"w").write(s.replace("\x3capplication", "\x3cuses-permission android:name=\"android.permission.INTERNET\"/\x3e\n    \x3capplication"))'
-      - run: flutter pub add shared_preferences
+
+      - name: Configure permanent release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import base64, os
+          required = ["KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD"]
+          missing = [name for name in required if not os.environ.get(name)]
+          if missing:
+              raise SystemExit("Missing GitHub Actions secrets: " + ", ".join(missing))
+          data = base64.b64decode(os.environ["KEYSTORE_BASE64"], validate=True)
+          if not data:
+              raise SystemExit("Decoded keystore is empty")
+          with open("android/app/sk-esports-release.jks", "wb") as f:
+              f.write(data)
+          with open("android/key.properties", "w", encoding="utf-8") as f:
+              f.write("storePassword=" + os.environ["KEYSTORE_PASSWORD"] + "\n")
+              f.write("keyPassword=" + os.environ["KEY_PASSWORD"] + "\n")
+              f.write("keyAlias=" + os.environ["KEY_ALIAS"] + "\n")
+              f.write("storeFile=sk-esports-release.jks\n")
+          PY
+          python3 - <<'PY'
+          from pathlib import Path
+          candidates = [Path("android/app/build.gradle.kts"), Path("android/app/build.gradle")]
+          gradle = next((p for p in candidates if p.exists()), None)
+          if gradle is None:
+              raise SystemExit("Flutter app Gradle file not found")
+          s = gradle.read_text(encoding="utf-8")
+          if gradle.suffix == ".kts":
+              imports = "import java.util.Properties\nimport java.io.FileInputStream\n"
+              if "import java.util.Properties" not in s:
+                  s = imports + s
+              marker = "android {"
+              props = """val keystoreProperties = Properties()
+          val keystorePropertiesFile = rootProject.file("key.properties")
+          if (keystorePropertiesFile.exists()) {
+              keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+          }
+
+          """
+              if "val keystoreProperties = Properties()" not in s:
+                  s = s.replace(marker, props + marker, 1)
+              signing = """    signingConfigs {
+                  create("release") {
+                      keyAlias = keystoreProperties["keyAlias"] as String
+                      keyPassword = keystoreProperties["keyPassword"] as String
+                      storeFile = file(keystoreProperties["storeFile"] as String)
+                      storePassword = keystoreProperties["storePassword"] as String
+                  }
+              }
+
+          """
+              if 'create("release")' not in s:
+                  s = s.replace("    buildTypes {", signing + "    buildTypes {", 1)
+              s = s.replace('signingConfig = signingConfigs.getByName("debug")',
+                            'signingConfig = signingConfigs.getByName("release")')
+          else:
+              props = """def keystoreProperties = new Properties()
+          def keystorePropertiesFile = rootProject.file('key.properties')
+          if (keystorePropertiesFile.exists()) {
+              keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+          }
+
+          """
+              if "def keystoreProperties = new Properties()" not in s:
+                  s = s.replace("android {", props + "android {", 1)
+              signing = """    signingConfigs {
+                  release {
+                      keyAlias keystoreProperties['keyAlias']
+                      keyPassword keystoreProperties['keyPassword']
+                      storeFile file(keystoreProperties['storeFile'])
+                      storePassword keystoreProperties['storePassword']
+                  }
+              }
+
+          """
+              if "release {" not in s[s.find("signingConfigs"):s.find("buildTypes")] if "signingConfigs" in s and "buildTypes" in s else True:
+                  s = s.replace("    buildTypes {", signing + "    buildTypes {", 1)
+              s = s.replace("signingConfig signingConfigs.debug", "signingConfig signingConfigs.release")
+          if "signingConfigs" not in s or "signingConfigs.release" not in s and 'getByName("release")' not in s:
+              raise SystemExit("Could not safely configure release signing")
+          gradle.write_text(s, encoding="utf-8")
+          print("Permanent release signing configured in", gradle)
+          PY
+
+      - name: Generate SK ESPORTS launcher icons
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick
+          for spec in "mipmap-mdpi 48" "mipmap-hdpi 72" "mipmap-xhdpi 96" "mipmap-xxhdpi 144" "mipmap-xxxhdpi 192"; do
+            set -- $spec
+            dir="android/app/src/main/res/$1"
+            size="$2"
+            mkdir -p "$dir"
+            convert assets/sk_esports_icon.png -resize "${size}x${size}" "$dir/ic_launcher.png"
+            cp "$dir/ic_launcher.png" "$dir/ic_launcher_round.png"
+          done
+          rm -f android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+          rm -f android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+          python3 - <<'PY'
+          p = "android/app/src/main/AndroidManifest.xml"
+          s = open(p, encoding="utf-8").read()
+          s = s.replace(' android:roundIcon="@mipmap/ic_launcher_round"', '')
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+
+      - name: Add internet permission
+        run: |
+          python3 - <<'PY'
+          p = "android/app/src/main/AndroidManifest.xml"
+          s = open(p, encoding="utf-8").read()
+          permission = '<uses-permission android:name="android.permission.INTERNET"/>'
+          if permission not in s:
+              s = s.replace("<application", permission + "\n    <application", 1)
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+
       - run: flutter pub get
+      - run: flutter --version
       - run: flutter build apk --release
+
+      - name: Verify APK is signed with the permanent keystore
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$APKSIGNER"
+          APK_SHA="$("$APKSIGNER" verify --print-certs "$APK" | sed -n 's/.*SHA-256 digest: //p' | head -n 1 | tr -d ': ' | tr '[:lower:]' '[:upper:]')"
+          KEY_SHA="$(keytool -exportcert -keystore android/app/sk-esports-release.jks -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" 2>/dev/null | sha256sum | awk '{print toupper($1)}')"
+          if [ -z "$APK_SHA" ] || [ "$APK_SHA" != "$KEY_SHA" ]; then
+            echo "APK signing certificate does not match the configured permanent keystore."
+            exit 1
+          fi
+          echo "APK signature verified against the permanent keystore."
+
       - uses: actions/upload-artifact@v4
         with:
           name: SK-ESPORTS-App
           path: build/app/outputs/flutter-apk/app-release.apk
-          

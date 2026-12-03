@@ -10,9 +10,11 @@ dependencies:
   flutter:
     sdk: flutter
   cupertino_icons: ^1.0.6
+  flutter_svg: ^2.0.10+1
   http: ^1.2.1
   shared_preferences: ^2.3.2
   url_launcher: any
+  webview_flutter: ^4.10.0
 
 dev_dependencies:
   flutter_test:
@@ -21,4 +23,8 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
-  
+  assets:
+    - assets/sk_esports_logo.png
+    - assets/sk_esports_icon.png
+
+# In-app WebView ad screen dependency
